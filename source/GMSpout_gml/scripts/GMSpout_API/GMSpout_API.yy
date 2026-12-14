@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMSpout_API",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMSpout_API",
+  "parent":{"name":"GMSpout","path":"folders/GMSpout.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

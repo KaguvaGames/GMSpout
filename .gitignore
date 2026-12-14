@@ -1,0 +1,10 @@
+# build trees and test output
+**/source/out/
+output/
+# binaries built by CMake into the extension folder and the reference tools
+source/GMSpout_gml/extensions/GMSpout/*.pdb
+source/GMSpout_gml/extensions/GMSpout/*.lib
+source/GMSpout_gml/extensions/GMSpout/*.exp
+tools/ref/out/
+.DS_Store
+__pycache__/

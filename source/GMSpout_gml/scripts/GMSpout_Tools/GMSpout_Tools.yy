@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMSpout_Tools",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMSpout_Tools",
+  "parent":{"name":"GMSpout","path":"folders/GMSpout.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

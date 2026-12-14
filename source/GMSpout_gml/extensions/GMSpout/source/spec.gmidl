@@ -1,0 +1,357 @@
+[gml_api]
+module GMSpout;
+
+// GMSpout: live video between a GameMaker game and other programs on the same Windows PC (OBS, TouchDesigner,
+// Resolume, VJ software...) with Spout 2 (https://spout.zeal.co). The picture stays on the GPU: the sender publishes a
+// shared Direct3D 11 texture and receivers open it. Only when the other program runs on a different graphics card does
+// a receiver copy the picture through the CPU (spout_receiver_is_gpu tells).
+//
+// GMSpout (Windows), GMSyphon (macOS) and GMNDI (network) have the same functions with a different prefix.
+//
+// Pictures: the spout_sender_send_* / spout_receiver_receive_* functions (surfaces and buffers) are in the GMSpout_Tools script.
+//
+// Errors: functions that do something return a SpoutError (Ok = 0, failures < 0); getters return a plain value and set
+// spout_last_error_code().
+//
+// Events (sources, receivers, senders) come back through the callbacks, on the game's thread, on a later frame.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+enum SpoutError : int32
+{
+    Ok = 0,
+    InvalidHandle = -1,    // no such sender / receiver (never created, or destroyed)
+    InvalidArgument = -2,  // a value out of range, an empty name, a surface that does not exist
+    Unsupported = -3,      // this platform or format cannot do it
+    NoGraphics = -4,       // the game's graphics device is not available, or no surface is the render target
+    NotConnected = -5,     // the receiver's source is not there (yet)
+    NoFrame = -6,          // connected, but no picture has arrived yet
+    GraphicsFailed = -7,   // a graphics call failed; spout_last_error() has the details
+    RegisterFailed = -8,   // the sender could not be announced to the other programs
+    BufferTooSmall = -9,   // the buffer does not hold width * height * 4 bytes
+    RuntimeMissing = -10   // the runtime library is not installed (only GMNDI needs one)
+}
+
+// spout_sender_set_alpha(sender, mode): what happens to the surface's alpha channel
+[global, bind = typed_gml]
+enum SpoutAlpha : int32
+{
+    Keep = 0,          // sent as it is (the default)
+    Opaque = 1,        // alpha becomes 1: for the application surface, whose alpha is often leftovers of blending
+    Premultiply = 2,   // colour is multiplied by alpha (what VJ programs usually expect of see-through pictures)
+    Unpremultiply = 3  // colour is divided by alpha (for surfaces that already are premultiplied)
+}
+
+// spout_sender_set_format(sender, format), and the format of a received picture
+[global, bind = typed_gml]
+enum SpoutFormat : int32
+{
+    Bgra8 = 0,         // 8 bits per channel: every program understands it (the default)
+    Rgba8 = 1,         // 8 bits per channel, GameMaker's own order
+    Rgba16Float = 2,   // 16-bit float per channel (HDR): send a surface_rgba16float surface
+    Other = 3          // a received picture in another format (it still arrives converted)
+}
+
+// SpoutReceiverEvent.kind
+[global, bind = typed_gml]
+enum SpoutReceiverEventKind : int32
+{
+    Connected = 0,     // the source was found (also when it comes back)
+    Disconnected = 1,  // the source went away; the receiver keeps waiting for it
+    Changed = 2,       // the picture's size or format is known now, or changed
+    Failed = 3         // the picture cannot be read: see .error and .message. Sent once until something changes
+}
+
+// SpoutSenderEvent.kind
+[global, bind = typed_gml]
+enum SpoutSenderEventKind : int32
+{
+    Started = 0,           // the first frame was sent: other programs see the sender now, under .name
+    ReceiversChanged = 1,  // never sent: Spout does not tell senders who is watching
+    Failed = 2             // sending failed: see .error and .message. Sent once until a frame goes out again
+}
+
+// SpoutSourceEvent.kind
+[global, bind = typed_gml]
+enum SpoutSourceEventKind : int32
+{
+    Added = 0,
+    Removed = 1,
+    Changed = 2   // its size, format or name changed
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Structs
+// ---------------------------------------------------------------------------------------------------------------------
+
+// One sender of another program (or of this game)
+[global]
+class `[[SpoutSource]]` prototype Object
+{
+    // What to give spout_receiver_create: the sender's name (unique on this PC)
+    [field] property id : string { get; set; }
+    // The sender's name (the same as id)
+    [field] property name : string { get; set; }
+    // The program it comes from ("obs64", "Resolume Arena"); "" when unknown
+    [field] property app : string { get; set; }
+    // The picture's size and SpoutFormat
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property format : int32 { get; set; }
+    // true for a sender made by this game
+    [field] property is_own : bool { get; set; }
+}
+
+// spout_get_sources()
+[global]
+class `[[SpoutSourceList]]` prototype Object
+{
+    // SpoutError
+    [field] property error : int32 { get; set; }
+    [field] property count : int32 { get; set; }
+    [field, type_hint = `SpoutSource[]`]
+    property sources : gmval { get; set; }
+}
+
+// The only argument of the spout_set_on_sources callback
+[global]
+class `[[SpoutSourceEvent]]` prototype Object
+{
+    // SpoutSourceEventKind
+    [field] property kind : int32 { get; set; }
+    [field] property id : string { get; set; }
+    [field] property name : string { get; set; }
+    [field] property app : string { get; set; }
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property is_own : bool { get; set; }
+}
+
+// The only argument of a receiver's callback
+[global]
+class `[[SpoutReceiverEvent]]` prototype Object
+{
+    // The receiver (what spout_receiver_create returned)
+    [field] property receiver : int32 { get; set; }
+    // SpoutReceiverEventKind
+    [field] property kind : int32 { get; set; }
+    // The source's id, name and program
+    [field] property id : string { get; set; }
+    [field] property name : string { get; set; }
+    [field] property app : string { get; set; }
+    // The picture's size (0 while unknown) and SpoutFormat
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+    [field] property format : int32 { get; set; }
+    // SpoutError and its message (Failed), else 0 and ""
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+}
+
+// The only argument of a sender's callback
+[global]
+class `[[SpoutSenderEvent]]` prototype Object
+{
+    // The sender (what spout_sender_create returned)
+    [field] property sender : int32 { get; set; }
+    // SpoutSenderEventKind
+    [field] property kind : int32 { get; set; }
+    // The name other programs see
+    [field] property name : string { get; set; }
+    // See spout_sender_get_receiver_count
+    [field] property receivers : int32 { get; set; }
+    // SpoutError and its message (Failed), else 0 and ""
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Library
+// ---------------------------------------------------------------------------------------------------------------------
+
+// "GMSpout 1.0.0 (...)": with the version of the library it uses
+[global]
+function spout_get_version() : string;
+
+// true when this platform has Spout (the extension's library is loaded)
+[global]
+function spout_is_supported() : bool;
+
+// The SpoutError of the last call (each call resets it)
+[global]
+function spout_last_error_code() : int32;
+
+// The last call's error in words ("" after a success)
+[global]
+function spout_last_error() : string;
+
+// The graphics API and card the game draws with ("Direct3D 11, NVIDIA GeForce GTX 1050"); "" before the first picture
+[global]
+function spout_get_graphics() : string;
+
+// Destroys every sender and receiver and drops every callback. Also runs by itself at game end.
+[global, finish_fn]
+function spout_shutdown() : unit;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Sources: what other programs are sending
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Every Spout sender on this computer, also this game's own.
+[global, bind = typed_gml, type_hint = `SpoutSourceList`]
+function spout_get_sources() : gmval;
+
+// Calls `callback` with a SpoutSourceEvent when a source appears, changes or goes away (Added comes for the ones already
+// there). undefined stops it.
+[global]
+function spout_set_on_sources([type_hint = `func?`] callback : gmval) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Senders: the game's picture for other programs
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Makes a sender. Other programs see it under this name from its first frame on (spout_sender_send_surface).
+// A name already taken gets a number added: see spout_sender_get_name after the Started event. At most 240 characters.
+// `callback` (or undefined) gets a SpoutSenderEvent. Returns the sender (> 0) or a SpoutError (< 0).
+[global]
+function spout_sender_create(name : string, [type_hint = `func?`] callback : gmval) : int32;
+
+// Stops sending and removes the sender from other programs' lists.
+[global]
+function spout_sender_destroy(sender : int32) : int32;
+
+[global]
+function spout_sender_exists(sender : int32) : bool;
+
+// The name other programs see
+[global]
+function spout_sender_get_name(sender : int32) : string;
+
+// What to do with the alpha channel (SpoutAlpha). Default Keep.
+[global]
+function spout_sender_set_alpha(sender : int32, mode : int32) : int32;
+
+// The format sent (SpoutFormat). Default Bgra8.
+[global]
+function spout_sender_set_format(sender : int32, format : int32) : int32;
+
+// Sends the picture at this size, scaled on the GPU. 0, 0 (the default) sends it at the surface's own size.
+[global]
+function spout_sender_set_size(sender : int32, width : int32, height : int32) : int32;
+
+// Sends at most this many frames per second: extra spout_sender_send_* calls in between are skipped (they cost nothing
+// and return Ok). 0 (the default) sends every call.
+[global]
+function spout_sender_set_frame_rate(sender : int32, fps : real) : int32;
+
+// The size of the last frame sent (0 before the first)
+[global]
+function spout_sender_get_width(sender : int32) : int32;
+
+[global]
+function spout_sender_get_height(sender : int32) : int32;
+
+// How many frames were sent, and how many per second lately
+[global]
+function spout_sender_get_frame_count(sender : int32) : int32;
+
+[global]
+function spout_sender_get_fps(sender : int32) : real;
+
+// How many programs are watching. Always -1: Spout does not tell.
+[global]
+function spout_sender_get_receiver_count(sender : int32) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Receivers: another program's picture in the game
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Makes a receiver for a source: a SpoutSource.id or a name, or "" for
+// the active sender (the one last started or chosen in a Spout program) that is not this game's.
+// The source does not have to exist yet: the receiver waits for it, and waits again when it goes away.
+// `callback` (or undefined) gets a SpoutReceiverEvent. Returns the receiver (> 0) or a SpoutError (< 0).
+[global]
+function spout_receiver_create(source : string, [type_hint = `func?`] callback : gmval) : int32;
+
+[global]
+function spout_receiver_destroy(receiver : int32) : int32;
+
+[global]
+function spout_receiver_exists(receiver : int32) : bool;
+
+// Switches to another source (as in spout_receiver_create)
+[global]
+function spout_receiver_set_source(receiver : int32, source : string) : int32;
+
+// The id of the connected source, "" while there is none
+[global]
+function spout_receiver_get_source(receiver : int32) : string;
+
+[global]
+function spout_receiver_is_connected(receiver : int32) : bool;
+
+// The picture's size (0 while unknown) and SpoutFormat
+[global]
+function spout_receiver_get_width(receiver : int32) : int32;
+
+[global]
+function spout_receiver_get_height(receiver : int32) : int32;
+
+[global]
+function spout_receiver_get_format(receiver : int32) : int32;
+
+// true when the last spout_receiver_receive_* call brought a new picture
+[global]
+function spout_receiver_is_new_frame(receiver : int32) : bool;
+
+// How many new frames were received, and how many per second lately
+[global]
+function spout_receiver_get_frame_count(receiver : int32) : int32;
+
+[global]
+function spout_receiver_get_fps(receiver : int32) : real;
+
+// true when the picture is shared on the GPU; false when it is copied through the CPU because the other program uses
+// another graphics card (or spout_receiver_set_cpu asked for it), or when there is no picture yet
+[global]
+function spout_receiver_is_gpu(receiver : int32) : bool;
+
+// Copies this receiver's picture through the CPU even when the GPU could share it (true), or only when needed (false,
+// the default). For tests, or when a driver has trouble with shared textures.
+[global]
+function spout_receiver_set_cpu(receiver : int32, enable : bool) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Internal: used by the GMSpout_Tools script
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The game's Direct3D 11 device and immediate context (os_get_info), as numbers. Other platforms ignore them.
+[global]
+function __spout_set_graphics(device : real, context : real) : int32;
+
+// 1: send a frame now, 0: not yet (frame rate limit), < 0: SpoutError
+[global]
+function __spout_sender_begin(sender : int32) : int32;
+
+// Sends the current render target
+[global]
+function __spout_sender_send_target(sender : int32) : int32;
+
+// Sends width * height * 4 bytes (R, G, B, A; top row first)
+[global]
+function __spout_sender_send_pixels(sender : int32, [type_hint = buffer] buffer, width : int32, height : int32) : int32;
+
+// 1: a new picture, 0: the same picture as before, < 0: SpoutError
+[global]
+function __spout_receiver_poll(receiver : int32) : int32;
+
+// Draws the picture over the whole current render target
+[global]
+function __spout_receiver_draw_target(receiver : int32) : int32;
+
+// Writes width * height * 4 bytes (R, G, B, A; top row first)
+[global]
+function __spout_receiver_read_pixels(receiver : int32, [type_hint = buffer] buffer) : int32;
