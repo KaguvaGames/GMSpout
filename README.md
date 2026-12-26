@@ -12,6 +12,19 @@ functions and the prefix `syphon_` instead of `spout_`.
   `spout_receiver_is_gpu` returns false.
 - Buffers work too, for pictures you make or read as bytes (these do go through the CPU).
 
+## When to use it
+
+**A good choice for:**
+
+- Sending a clean game picture with transparency to programs that read Spout on the same Windows PC.
+- Stage shows and art pieces that mix pictures from several programs without copies through main memory.
+
+**Better with something else:**
+
+- Normal streaming of a game: OBS can capture the game by itself, with no code and no extension.
+- Any window or monitor whose program doesn't send Spout: use GMScreenCapture. On a Mac, use GMSyphon.
+- Shows that can't risk surprises: test first, since we never tried it with OBS, Resolume or TouchDesigner themselves.
+
 ## Quick start
 
 ```gml
