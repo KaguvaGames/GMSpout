@@ -113,12 +113,12 @@ the autotest page. Put the extension in your game with the `GMSpout` extension, 
 
 ## Support
 
-GMSpout is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+GMSpout is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva
 on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
 
 ## Licences
 
-GMSpout: free to use, also in games you sell. Your game's credits must say "Uses GMSpout by Kaguva Games". See [LICENSE](LICENSE).
+GMSpout: free to use, also in games you sell. Your game's credits must say "Uses GMSpout by Kaguva". See [LICENSE](LICENSE).
 
 GMSpout contains parts of the Spout 2 SDK 2.007.018, Copyright (c) 2020 Lynn Jarvis, under the BSD 2-Clause licence
 (`source/GMSpout_gml/extensions/GMSpout/source/third_party/spout/LICENSE.txt`). A game that ships it must include that notice.
